@@ -60,6 +60,7 @@ class SensorEngine(context: Context) {
         val calibSecondsLeft: Int,
         val links: List<LinkView>,
         val connectedRssi: Int?,
+        val connectedSd: Double,
         val bleActive: Int, val bleSeen: Int,
         val scanActive: Int, val scanSeen: Int,
         val sensitivity: Double,
@@ -69,7 +70,9 @@ class SensorEngine(context: Context) {
 
     companion object {
         const val CALIB_MS = 20_000L
-        const val WINDOW_MS = 6_000L
+        const val WINDOW_MS = 6_000L            // BLE
+        const val WINDOW_CONNECTED_MS = 10_000L
+        const val WINDOW_SCAN_MS = 12_000L
         const val FORGET_MS = 90_000L
         const val STALE_MS = 8_000L
         const val MOTION_HOLD_MS = 2_500L
@@ -83,6 +86,17 @@ class SensorEngine(context: Context) {
     private val bt = appContext.getSystemService(BluetoothManager::class.java)?.adapter
     private val handler = Handler(Looper.getMainLooper())
     private val links = LinkedHashMap<String, Link>()
+
+    /** When true, the phone's own Wi-Fi connection (and its router in scans) is not used. */
+    var ignoreConnected = false
+        @Synchronized set(v) {
+            field = v
+            if (v) {
+                links.remove("connected")
+                myBssid?.let { links.remove("wifi:$it") }
+            }
+        }
+    private var myBssid: String? = null
 
     /** dB of fluctuation that counts as motion. Lower = more sensitive. */
     var motionSd = 1.5
@@ -173,15 +187,23 @@ class SensorEngine(context: Context) {
     private fun readScanResults() {
         val results = try { wifi?.scanResults } catch (_: SecurityException) { null } ?: return
         for (r in results) {
+            if (ignoreConnected && r.BSSID != null && r.BSSID == myBssid) continue
             @Suppress("DEPRECATION")
             val name = r.SSID?.takeIf { it.isNotBlank() } ?: "hidden"
             add("wifi:${r.BSSID}", Kind.SCAN, name.take(14), r.level, r.timestamp)
         }
     }
 
+    private var lastConnectedSample = 0L
+
     private fun pollConnected() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastConnectedSample < 1_000L) return      // one sample per second, like the Mac script
+        lastConnectedSample = now
         @Suppress("DEPRECATION")
         val info = try { wifi?.connectionInfo } catch (_: SecurityException) { null } ?: return
+        info.bssid?.takeIf { it != "02:00:00:00:00:00" }?.let { myBssid = it }
+        if (ignoreConnected) return
         val rssi = info.rssi
         if (rssi in -110..-1) add("connected", Kind.CONNECTED, "Wi-Fi link", rssi, null)
     }
@@ -217,7 +239,8 @@ class SensorEngine(context: Context) {
         while (iter.hasNext()) if (now - iter.next().lastSeen > FORGET_MS) iter.remove()
 
         for (l in links.values) {
-            while (l.samples.isNotEmpty() && now - l.samples.first().first > WINDOW_MS) l.samples.removeFirst()
+            val window = when (l.kind) { Kind.CONNECTED -> WINDOW_CONNECTED_MS; Kind.SCAN -> WINDOW_SCAN_MS; Kind.BLE -> WINDOW_MS }
+            while (l.samples.isNotEmpty() && now - l.samples.first().first > window) l.samples.removeFirst()
             val vals = l.samples.map { s -> s.second.toDouble() }
             if (vals.isNotEmpty()) {
                 l.mean = vals.average()
@@ -233,7 +256,7 @@ class SensorEngine(context: Context) {
                     val m = l.calib.average()
                     l.calibSd = sqrt(l.calib.sumOf { v -> (v - m) * (v - m) } / l.calib.size)
                     l.baseline = med
-                    l.steady = l.calibSd <= if (l.kind == Kind.SCAN) 3.0 else 2.5
+                    l.steady = l.calibSd <= when (l.kind) { Kind.CONNECTED -> 2.5; Kind.SCAN -> 4.0; Kind.BLE -> 4.0 }
                     l.calibrated = true
                     l.calib.clear()
                 } else if (now - l.firstSeen > 120_000L) {
@@ -248,7 +271,7 @@ class SensorEngine(context: Context) {
 
             val sdLimit = motionSd * when (l.kind) { Kind.CONNECTED -> 1.0; Kind.BLE -> 1.6; Kind.SCAN -> 1.3 }
             val jump = l.prev?.let { p -> abs(l.last - p) } ?: 0
-            val jumpLimit = MOTION_JUMP_DB + (if (l.kind == Kind.BLE) 3 else 0)
+            val jumpLimit = when (l.kind) { Kind.CONNECTED -> 3; Kind.SCAN -> MOTION_JUMP_DB; Kind.BLE -> MOTION_JUMP_DB + 3 }
             l.motion = l.active && (l.sd > sdLimit || jump >= jumpLimit)
 
             // Follow slow drift (furniture, router power) when the link is calm
@@ -280,6 +303,7 @@ class SensorEngine(context: Context) {
             calibSecondsLeft = calibLeft.coerceAtLeast(0),
             links = links.values.map { l -> LinkView(l.key, l.kind, l.label, l.last, l.active, l.motion, l.drop) },
             connectedRssi = conn?.takeIf { now - it.lastSeen < STALE_MS }?.last,
+            connectedSd = conn?.sd ?: 0.0,
             bleActive = active.count { l -> l.kind == Kind.BLE },
             bleSeen = links.values.count { l -> l.kind == Kind.BLE },
             scanActive = active.count { l -> l.kind == Kind.SCAN },

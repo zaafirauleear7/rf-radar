@@ -48,6 +48,8 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         engine = SensorEngine(this)
+        val prefs = getSharedPreferences("rfradar", MODE_PRIVATE)
+        engine.ignoreConnected = prefs.getBoolean("ignoreConnected", false)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -70,7 +72,16 @@ class MainActivity : Activity() {
         root.addView(status, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(threat, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(info, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val myWifi = button(myWifiLabel()) {}
+        myWifi.setOnClickListener {
+            engine.ignoreConnected = !engine.ignoreConnected
+            prefs.edit().putBoolean("ignoreConnected", engine.ignoreConnected).apply()
+            myWifi.text = myWifiLabel()
+        }
+        val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        row2.addView(myWifi, weight())
         root.addView(buttons, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(row2, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         setContentView(root)
     }
 
@@ -141,7 +152,8 @@ class MainActivity : Activity() {
             listOf("--", "LOW", "ELEVATED", "HIGH")[level]
         threat.setTextColor(if (level == 3) red else if (level == 2) yellow else green)
 
-        val wifiLine = s.connectedRssi?.let { "WIFI LINK  $it dBm" } ?: "WIFI LINK  not connected"
+        val wifiLine = if (engine.ignoreConnected) "WIFI LINK  ignored (other sources only)"
+            else s.connectedRssi?.let { "WIFI LINK  $it dBm  var %.1f".format(s.connectedSd) } ?: "WIFI LINK  not connected"
         val warn = buildList {
             if (!s.bleRunning) add("Bluetooth off or not allowed")
             if (s.scanThrottled) add("Wi-Fi scans throttled")
@@ -155,6 +167,8 @@ class MainActivity : Activity() {
             if (warn.isNotEmpty()) append("\n! " + warn.joinToString(" | "))
         }
     }
+
+    private fun myWifiLabel() = if (engine.ignoreConnected) "MY WI-FI: IGNORED (TAP TO USE)" else "MY WI-FI: USED (TAP TO IGNORE)"
 
     private fun mono(t: String, size: Float, color: Int) = TextView(this).apply {
         text = t; textSize = size; setTextColor(color); typeface = Typeface.MONOSPACE
