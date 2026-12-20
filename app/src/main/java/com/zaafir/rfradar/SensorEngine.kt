@@ -233,10 +233,13 @@ class SensorEngine(context: Context) {
                     val m = l.calib.average()
                     l.calibSd = sqrt(l.calib.sumOf { v -> (v - m) * (v - m) } / l.calib.size)
                     l.baseline = med
-                    l.steady = l.calibSd <= if (l.kind == Kind.SCAN) 3.0 else 2.5
+                                        l.steady = l.calibSd <= if (l.kind == Kind.SCAN) 3.0 else 2.5
+                    l.calibrated = true
+                    l.calib.clear()
+                } else if (now - l.firstSeen > 120_000L) {
+                    l.calibrated = true          // too few readings in 2 min: stays untrusted
+                    l.calib.clear()
                 }
-                l.calibrated = true
-                l.calib.clear()
             }
 
             val minSamples = if (l.kind == Kind.SCAN) 2 else 3
