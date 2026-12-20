@@ -70,7 +70,7 @@ class SensorEngine(context: Context) {
     companion object {
         const val CALIB_MS = 20_000L
         const val WINDOW_MS = 6_000L
-        const val FORGET_MS = 30_000L
+        const val FORGET_MS = 90_000L
         const val STALE_MS = 8_000L
         const val MOTION_HOLD_MS = 2_500L
         const val SCAN_EVERY_MS = 3_000L
