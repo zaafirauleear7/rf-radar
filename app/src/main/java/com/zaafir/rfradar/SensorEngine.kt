@@ -41,6 +41,7 @@ class SensorEngine(context: Context) {
         var lastScanTs = 0L
         var baseline: Double? = null
         var calibSd = 0.0
+        var noiseSd = 1.0          // this link's own normal fluctuation, learned and kept up to date
         var steady = false
         var calibrated = false
         var last = 0
@@ -98,9 +99,12 @@ class SensorEngine(context: Context) {
         }
     private var myBssid: String? = null
 
-    /** dB of fluctuation that counts as motion. Lower = more sensitive. */
-    var motionSd = 1.5
-        set(v) { field = v.coerceIn(0.6, 5.0) }
+    /**
+     * Sensitivity, as a multiple of each link's own normal noise.
+     * Motion = a link fluctuating this many times more than it usually does. Lower = more sensitive.
+     */
+    var motionSd = 2.5
+        set(v) { field = v.coerceIn(1.2, 6.0) }
 
     private var resetAt = SystemClock.elapsedRealtime()
     private var lastMotionAt = 0L
@@ -180,7 +184,9 @@ class SensorEngine(context: Context) {
     @SuppressLint("MissingPermission")
     private fun onBle(r: BleScanResult) {
         val addr = r.device?.address ?: return
-        add("ble:$addr", Kind.BLE, "BT ${addr.takeLast(5)}", r.rssi, null)
+        // The name a device broadcasts in its advertisement, when it has one (no extra permission needed)
+        val name = r.scanRecord?.deviceName?.takeIf { it.isNotBlank() }?.take(14) ?: "BT ${addr.takeLast(5)}"
+        add("ble:$addr", Kind.BLE, name, r.rssi, null)
     }
 
     @SuppressLint("MissingPermission")
@@ -256,6 +262,7 @@ class SensorEngine(context: Context) {
                     val m = l.calib.average()
                     l.calibSd = sqrt(l.calib.sumOf { v -> (v - m) * (v - m) } / l.calib.size)
                     l.baseline = med
+                    l.noiseSd = maxOf(l.calibSd, 0.3)
                     l.steady = l.calibSd <= when (l.kind) { Kind.CONNECTED -> 2.5; Kind.SCAN -> 4.0; Kind.BLE -> 4.0 }
                     l.calibrated = true
                     l.calib.clear()
@@ -269,13 +276,20 @@ class SensorEngine(context: Context) {
             l.active = l.calibrated && l.steady && l.baseline != null &&
                 now - l.lastSeen < STALE_MS && l.samples.size >= minSamples
 
-            val sdLimit = motionSd * when (l.kind) { Kind.CONNECTED -> 1.0; Kind.BLE -> 1.6; Kind.SCAN -> 1.3 }
+            // Each link is judged against its OWN normal noise: a quiet link reacts to small changes,
+            // a naturally jumpy one needs a bigger change. Small floors stop pure rounding noise.
+            val sdFloor = when (l.kind) { Kind.CONNECTED -> 0.6; Kind.SCAN -> 1.0; Kind.BLE -> 1.5 }
+            val jumpFloor = when (l.kind) { Kind.CONNECTED -> 2.0; Kind.SCAN -> 3.0; Kind.BLE -> 5.0 }
+            val sdLimit = maxOf(motionSd * l.noiseSd, sdFloor)
+            val jumpLimit = maxOf(2.0 * motionSd * l.noiseSd, jumpFloor)
             val jump = l.prev?.let { p -> abs(l.last - p) } ?: 0
-            val jumpLimit = when (l.kind) { Kind.CONNECTED -> 3; Kind.SCAN -> MOTION_JUMP_DB; Kind.BLE -> MOTION_JUMP_DB + 3 }
             l.motion = l.active && (l.sd > sdLimit || jump >= jumpLimit)
 
-            // Follow slow drift (furniture, router power) when the link is calm
-            if (l.active && !l.motion) l.baseline = l.baseline!! + 0.002 * (l.mean - l.baseline!!)
+            // When calm: follow slow drift of the baseline, and keep learning the link's normal noise
+            if (l.active && !l.motion) {
+                l.baseline = l.baseline!! + 0.002 * (l.mean - l.baseline!!)
+                l.noiseSd = maxOf(0.3, l.noiseSd + 0.01 * (l.sd - l.noiseSd))
+            }
         }
 
         val active = links.values.filter { l -> l.active }

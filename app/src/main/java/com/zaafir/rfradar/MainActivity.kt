@@ -78,8 +78,16 @@ class MainActivity : Activity() {
             prefs.edit().putBoolean("ignoreConnected", engine.ignoreConnected).apply()
             myWifi.text = myWifiLabel()
         }
+        radar.showNames = prefs.getBoolean("showNames", false)
+        val names = button(namesLabel()) {}
+        names.setOnClickListener {
+            radar.showNames = !radar.showNames
+            prefs.edit().putBoolean("showNames", radar.showNames).apply()
+            names.text = namesLabel()
+        }
         val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        row2.addView(myWifi, weight())
+        row2.addView(myWifi, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 2f).apply { setMargins(6, 12, 6, 0) })
+        row2.addView(names, weight())
         root.addView(buttons, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(row2, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         setContentView(root)
@@ -163,10 +171,12 @@ class MainActivity : Activity() {
             appendLine(wifiLine)
             appendLine("BT LINKS   ${s.bleActive} trusted / ${s.bleSeen} seen")
             appendLine("WIFI SCAN  ${s.scanActive} trusted / ${s.scanSeen} seen")
-            append("SENS       %.1f dB".format(s.sensitivity))
+            append("SENS       %.1fx normal noise (lower = more sensitive)".format(s.sensitivity))
             if (warn.isNotEmpty()) append("\n! " + warn.joinToString(" | "))
         }
     }
+
+    private fun namesLabel() = if (radar.showNames) "NAMES: ON" else "NAMES: OFF"
 
     private fun myWifiLabel() = if (engine.ignoreConnected) "MY WI-FI: IGNORED (TAP TO USE)" else "MY WI-FI: USED (TAP TO IGNORE)"
 

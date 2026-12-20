@@ -32,6 +32,11 @@ class RadarView(context: Context) : View(context) {
     private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = dimGreen; textSize = 26f }
 
+    /** Show each source's name next to its dot. */
+    var showNames = false
+
+    private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 24f }
+
     fun update(s: SensorEngine.Snapshot) { snap = s }
 
     override fun onDraw(c: Canvas) {
@@ -80,6 +85,12 @@ class RadarView(context: Context) : View(context) {
             }
             if (l.kind == SensorEngine.Kind.CONNECTED) c.drawRect(x - size, y - size, x + size, y + size, dot)
             else c.drawCircle(x, y, size, dot)
+            if (showNames) {
+                label.color = dot.color
+                val tag = if (l.kind == SensorEngine.Kind.CONNECTED) "MY WI-FI" else l.label
+                val tx = if (x > cx) x - size - 8f - label.measureText(tag) else x + size + 8f
+                c.drawText(tag, tx, y + 8f, label)
+            }
             if (l.motion) {                                                  // pulsing halo
                 val p = ((t * 3) % 1.0).toFloat()
                 ring.color = red
