@@ -137,7 +137,7 @@ class MainActivity : Activity() {
             SensorEngine.State.EMPTY -> 1
             else -> 0
         }
-        threat.text = "THREAT " + "▮".repeat(level * 4) + "▯".repeat(12 - level * 4) + "  " +
+        threat.text = "THREAT " + "▮".repeat(level * 4) + "·".repeat(12 - level * 4) + "  " +
             listOf("--", "LOW", "ELEVATED", "HIGH")[level]
         threat.setTextColor(if (level == 3) red else if (level == 2) yellow else green)
 
